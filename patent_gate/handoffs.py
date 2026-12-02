@@ -43,6 +43,8 @@ def live_context(cx, now, ticket):
     enterprise = identity.organisation(cx, case["enterprise"])
     if not enterprise["active"]:
         conflict("enterprise_unavailable", "申请企业已暂停服务")
+    if ticket["case_generation"] != case["generation"]:
+        conflict("branch_corrected", "该凭证所属办理分支已被受理更正撤销，请按当前案件代次重新签发")
     if desk["organisation"] != ticket["desk_organisation"] or desk["action"] != ticket["action"]:
         conflict("desk_changed", "窗口归属或办理方式已变化")
     cases.editable(case, ticket["case_revision"])
@@ -72,6 +74,7 @@ def presentation(cx, now, ticket):
             reason = exc.code
     return {
         "id": ticket["id"], "case_id": ticket["case_id"], "revision": ticket["case_revision"],
+        "generation": ticket["case_generation"],
         "desk": ticket["desk"], "action": ticket["action"], "delegation": ticket["delegation"],
         "state": state, "issued_at": ticket["issued_at"], "expires_at": ticket["expires_at"],
         "reason": reason,
@@ -119,12 +122,12 @@ def issue(cx, now, actor, data, key):
     cx.execute(
         """INSERT INTO handoffs (
                id, request_id, command_digest, actor, session_id, person_epoch, case_id, case_revision,
-               desk, desk_organisation, action, delegation, document_digest, secret_digest,
+               case_generation, desk, desk_organisation, action, delegation, document_digest, secret_digest,
                state, issued_at, expires_at, changed_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?)""",
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?)""",
         (ticket_id, request_id, command, actor.person, actor.session, session["epoch"], case_id,
-         revision, desk_id, desk["organisation"], desk["action"], delegation_id, case["document_digest"],
-         identity.secret_digest(token), now, expires_at, now),
+         revision, case["generation"], desk_id, desk["organisation"], desk["action"], delegation_id,
+         case["document_digest"], identity.secret_digest(token), now, expires_at, now),
     )
     audit.append(cx, now, actor.person, "handoff_issued", ticket_id, case=case_id,
                  audience=(case["enterprise"], actor.organisation),

@@ -15,7 +15,7 @@ TARGET_LIMIT = 2_048
 MAX_CONCURRENT = 12
 TRANSFER_TIMEOUT = 5
 LOG = logging.getLogger(__name__)
-STRING_KEYS = {"action", "case", "region", "phase"}
+STRING_KEYS = {"action", "case", "region", "phase", "state"}
 INTEGER = re.compile(r"[0-9]{1,19}\Z", re.ASCII)
 PATH_ID = r"([a-z][a-z0-9_-]{2,63})"
 
@@ -64,6 +64,12 @@ ROUTES = (
     route("GET", "/v1/receipts/([0-9]{1,19})", "receipt", number_argument=True),
     route("GET", "/v1/receipts", "receipt_index"),
     route("POST", "/v1/receipts/export", "export_receipts"),
+    route("POST", f"/v1/cases/{PATH_ID}/corrections", "apply_correction", created=True),
+    route("GET", f"/v1/cases/{PATH_ID}/corrections", "case_corrections"),
+    route("GET", f"/v1/cases/{PATH_ID}/correction-timeline", "correction_timeline"),
+    route("GET", "/v1/corrections", "correction_index"),
+    route("GET", f"/v1/corrections/{PATH_ID}", "correction_detail"),
+    route("POST", f"/v1/corrections/{PATH_ID}/decision", "decide_correction"),
     route("GET", "/v1/audit", "audit_index"),
 )
 

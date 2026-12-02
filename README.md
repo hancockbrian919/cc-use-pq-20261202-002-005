@@ -37,6 +37,20 @@ python3 -m patent_gate serve
 - 同一人可以在原会话内按原请求编号重试签发。请求内容必须相同。若已用、过期或失效，重试只返回状态。窗口在相同经办身份、窗口、确认编号和凭证下重试，会取得同一冻结回执。
 - 回执记录当时的提交主体、经办主体、受理材料与阶段前后版本。企业和窗口机构的负责人或审计员按各自机构边界查看，代理员和窗口经办人只能查看本人形成的回执。机构的审计可见范围也按事发时的业务参与机构固定。
 
+## 受理更正
+
+审务站可能在复核决定到达前，已依据加盖确认戳的历史回执触发内部工作。复核若认定某次受理的身份依据不成立，可在交接台内发起正式受理更正，把案件退回该次受理之前，同时永久保留当时的收件事实。
+
+- **申请**：只有案件所属企业的负责人可以提出，申请必须给出申请编号、所依据的**原回执编号**（`receipt`，即回执的 `sequence`）和理由，并在最近三分钟内核验过口令。申请待决期间案件照常向前办理，新的确认不受阻挡。
+- **决定**：由**原回执所属服务机构**中具备审计身份的**另一名人员**作出——审计员角色、机构与原回执 `desk_organisation` 一致、且不是原接收经办人 `clerk`，并须在最近三分钟内核验本人口令。原经办人、企业人员、其他服务机构的审计员均无权决定。
+- **生效**：批准在同一事务内完成：所指原回执及其后同一案件的全部回执（相依后缀）记入更正效力图，角色区分为 `target` 与 `dependent`，并按受理顺序给出 `order`；案件阶段回到原回执的 `prior_phase`，案件**代次 `generation` 加一**；该案件在途的旧代次凭证一律以 `acceptance_corrected` 取消。回执本身是冻结记录，不做任何更新或删除。
+- **重办**：必须按新代次读取案件当前 `revision` 重新签发（新请求编号），并通过签发时的现时代理权检查；旧授权已撤销或过期时须由企业重新授权。旧代次凭证即便绕过阶段判断，也会因 `case_generation` 与当前代次不一致被 `branch_corrected` 挡住。
+- **并发**：更正决定与后续确认按写事务串行。确认先提交的，会作为新的受影响回执被决定纳入效力图，可在更正详情中查询；决定先生效的，并发确认得到 `handoff_unavailable`/`branch_corrected` 等明确拒绝，不能再把案件推上旧分支。已完成的窗口请求仍可用原确认号与原凭证重试，取回同一张冻结回执。
+- **拒绝**：更正被拒绝时只记录决定，案件进程、代次和版本完全不变，原流程可继续办理。
+- **幂等与重复申请**：同一更正的决定重试返回同一结果，不重复写审计或效力。目标回执已被先前生效更正覆盖的另一项申请，其批准只登记复核结论（`effective=false`、`superseded_by` 指向先前更正），不会再次倒退当前流程；针对当代次新回执的申请仍是有效更正。
+- **追溯与授权**：`GET /v1/corrections`、`GET /v1/corrections/{id}` 与 `GET /v1/cases/{案件}/correction-timeline` 可按机构边界追溯撤销效力先后，区分原回执事实（冻结投影，含 `generation` 标注）、更正效力链接（`affected`/`correction_links`）与重办新回执。可见范围与回执一致：案件企业的负责人/审计员、原回执及受影响回执所属服务机构的负责人/审计员，以及本人形成过相关回执的代理员/经办人；无关机构查询返回空或 404。
+- **旧快照共存**：回执的冻结字段集合与导出包签名格式不变，更正只在新表和新查询中追加信息；更正前后导出的回执包都能用原签发密钥运行 `verify-bundle` 离线核对，v1 数据库可追加式升级到当前结构。
+
 ## HTTP 接口
 
 请求和响应使用 UTF-8 JSON。会话凭据通过 `Authorization` 请求头的 Bearer 方式提供。身份成功结果位于 `data`，拒绝位于 `error` 并包含稳定错误代码与说明。需要正文的操作统一使用 POST 和 `application/json`。
@@ -60,6 +74,12 @@ python3 -m patent_gate serve
 | POST `/v1/desks/{窗口}/receive` | `confirmation_id`、`handoff_token` |
 | GET `/v1/receipts`，GET `/v1/receipts/{回执编号}` | 可见回执支持 `after`、`limit`、`case` 和 `action` |
 | POST `/v1/receipts/export` | `start`、`end`，可选 `case`、`action` |
+| POST `/v1/cases/{案件}/corrections` | `id`、`receipt`（原回执序号）、`reason`（企业负责人申请） |
+| GET `/v1/cases/{案件}/corrections` | 分页 `after`、`limit`、`state` |
+| GET `/v1/cases/{案件}/correction-timeline` | 无；合并案件代次、更正效力图与回执标注 |
+| GET `/v1/corrections` | 分页 `after`、`limit`，可选 `case`、`state`（`pending`/`approved`/`rejected`） |
+| GET `/v1/corrections/{更正}` | 更正详情：原回执事实、`affected` 效力图、可见的受影响回执、当前案件 |
+| POST `/v1/corrections/{更正}/decision` | `decision`（`approve`/`reject`），可选 `note`；服务机构审计员并需最近口令复核 |
 | GET `/v1/audit` | 机构审计事件的 `after`、`limit` |
 
 分页返回 `items` 和 `next_after`。导出的回执包使用左闭右开的时间范围，最长 31 天，每份最多 250 条。范围过大会返回明确拒绝，以便缩短时间或按案件导出。在本机用原签发密钥运行 `verify-bundle` 验证回执包签名。
@@ -67,6 +87,8 @@ python3 -m patent_gate serve
 ## 窗口终端
 
 运行 `python3 -m patent_gate.desk_client --help` 查看可用命令。客户端可登录、重新核验口令、登记案件、签发和接收凭证，以及查询身份和回执。为每个操作者选择独立的会话文件。口令由终端交互输入。签发结果中的凭证写入独占文件，标准输出只显示凭证状态。若会话或凭证文件已存在，客户端会保留该文件并要求选择新的路径。
+
+终端另提供 `corrections`（按案件/状态分页查阅）、`correction <更正编号>`（详情）、`correction-apply <案件> <JSON 载荷>`（提交更正申请，载荷含 `id`、`receipt`、`reason`）与 `correction-decide <更正编号> <JSON 载荷>`（作出 `approve`/`reject` 决定），均复用同一操作者的独占会话与最近口令复核。
 
 ## 备份和恢复
 

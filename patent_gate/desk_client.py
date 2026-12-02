@@ -222,6 +222,19 @@ def parser():
     listing.add_argument("--limit", type=int)
     status = actions.add_parser("status", help="查阅凭证状态")
     status.add_argument("handoff")
+    corrections = actions.add_parser("corrections", help="分页查阅当前身份有权可见的受理更正")
+    corrections.add_argument("--case")
+    corrections.add_argument("--state", choices=("pending", "approved", "rejected"))
+    corrections.add_argument("--after", type=int)
+    corrections.add_argument("--limit", type=int)
+    correction = actions.add_parser("correction", help="查阅单条受理更正及其受影响回执")
+    correction.add_argument("correction_id")
+    correction_apply = actions.add_parser("correction-apply", help="从 JSON 文件提交受理更正申请")
+    correction_apply.add_argument("case_id")
+    correction_apply.add_argument("payload")
+    correction_decide = actions.add_parser("correction-decide", help="从 JSON 文件作出复核决定")
+    correction_decide.add_argument("correction_id")
+    correction_decide.add_argument("payload")
     return root
 
 
@@ -267,6 +280,19 @@ def run(args):
         if args.receipt_action:
             query += ("&" if query else "") + urlencode({"action": args.receipt_action})
         return client.call("GET", "/v1/receipts" + ("?" + query if query else ""), session=session)
+    if args.action == "corrections":
+        query = page_query(args, ("case", "state", "after", "limit"))
+        return client.call("GET", "/v1/corrections" + ("?" + query if query else ""),
+                           session=session)
+    if args.action == "correction":
+        return client.call("GET", address("/v1/corrections/{}", args.correction_id),
+                           session=session)
+    if args.action == "correction-apply":
+        return client.call("POST", address("/v1/cases/{}/corrections", args.case_id),
+                           session=session, data=load_payload(args.payload))
+    if args.action == "correction-decide":
+        return client.call("POST", address("/v1/corrections/{}/decision", args.correction_id),
+                           session=session, data=load_payload(args.payload))
     raise RuntimeError("未知客户端命令")
 
 

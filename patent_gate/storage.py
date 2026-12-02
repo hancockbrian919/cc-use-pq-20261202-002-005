@@ -6,7 +6,46 @@ import sqlite3
 
 from .contracts import Problem
 
-VERSION = 1
+VERSION = 2
+
+# 第 005 题受理更正：v1 库仅做追加式升级，既有冻结回执与回执包结构保持不变。
+MIGRATION_V1 = """
+ALTER TABLE cases ADD COLUMN generation INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE handoffs ADD COLUMN case_generation INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE receipts ADD COLUMN generation INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE corrections (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    case_id TEXT NOT NULL REFERENCES cases(id),
+    target_receipt INTEGER NOT NULL REFERENCES receipts(sequence),
+    applicant TEXT NOT NULL REFERENCES people(id),
+    reason TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected')),
+    decision TEXT CHECK (decision IN ('approve', 'reject')),
+    decision_note TEXT,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    decider TEXT REFERENCES people(id),
+    effect_at INTEGER,
+    effective INTEGER NOT NULL DEFAULT 0 CHECK (effective IN (0, 1)),
+    filed_generation INTEGER NOT NULL,
+    generation_after INTEGER,
+    superseded_by TEXT REFERENCES corrections(id)
+);
+CREATE INDEX corrections_by_case ON corrections(case_id, sequence);
+CREATE INDEX corrections_by_target ON corrections(target_receipt);
+CREATE INDEX corrections_by_state ON corrections(state, sequence);
+CREATE TABLE correction_receipts (
+    correction_sequence INTEGER NOT NULL REFERENCES corrections(sequence),
+    receipt_sequence INTEGER NOT NULL REFERENCES receipts(sequence),
+    role TEXT NOT NULL CHECK (role IN ('target', 'dependent')),
+    link_order INTEGER NOT NULL,
+    affected_at INTEGER NOT NULL,
+    PRIMARY KEY (correction_sequence, receipt_sequence)
+) WITHOUT ROWID;
+CREATE INDEX correction_receipts_by_receipt ON correction_receipts(receipt_sequence);
+"""
+
 SCHEMA = """
 CREATE TABLE organisations (
     id TEXT PRIMARY KEY,
@@ -64,6 +103,7 @@ CREATE TABLE cases (
     phase TEXT NOT NULL CHECK (phase IN ('draft', 'accepted', 'mediated', 'referred')),
     document_digest TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1,
+    generation INTEGER NOT NULL DEFAULT 1,
     opened_at INTEGER NOT NULL,
     changed_at INTEGER NOT NULL,
     closed_at INTEGER
@@ -95,6 +135,7 @@ CREATE TABLE handoffs (
     person_epoch INTEGER NOT NULL,
     case_id TEXT NOT NULL REFERENCES cases(id),
     case_revision INTEGER NOT NULL,
+    case_generation INTEGER NOT NULL DEFAULT 1,
     desk TEXT NOT NULL REFERENCES desks(id),
     desk_organisation TEXT NOT NULL REFERENCES organisations(id),
     action TEXT NOT NULL,
@@ -126,6 +167,7 @@ CREATE TABLE receipts (
     case_id TEXT NOT NULL REFERENCES cases(id),
     accepted_revision INTEGER NOT NULL,
     resulting_revision INTEGER NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 1,
     prior_phase TEXT NOT NULL,
     resulting_phase TEXT NOT NULL,
     action TEXT NOT NULL,
@@ -157,6 +199,37 @@ CREATE TABLE audit_audience (
     organisation TEXT NOT NULL REFERENCES organisations(id),
     PRIMARY KEY(organisation, audit_sequence)
 ) WITHOUT ROWID;
+CREATE TABLE corrections (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    case_id TEXT NOT NULL REFERENCES cases(id),
+    target_receipt INTEGER NOT NULL REFERENCES receipts(sequence),
+    applicant TEXT NOT NULL REFERENCES people(id),
+    reason TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected')),
+    decision TEXT CHECK (decision IN ('approve', 'reject')),
+    decision_note TEXT,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    decider TEXT REFERENCES people(id),
+    effect_at INTEGER,
+    effective INTEGER NOT NULL DEFAULT 0 CHECK (effective IN (0, 1)),
+    filed_generation INTEGER NOT NULL,
+    generation_after INTEGER,
+    superseded_by TEXT REFERENCES corrections(id)
+);
+CREATE INDEX corrections_by_case ON corrections(case_id, sequence);
+CREATE INDEX corrections_by_target ON corrections(target_receipt);
+CREATE INDEX corrections_by_state ON corrections(state, sequence);
+CREATE TABLE correction_receipts (
+    correction_sequence INTEGER NOT NULL REFERENCES corrections(sequence),
+    receipt_sequence INTEGER NOT NULL REFERENCES receipts(sequence),
+    role TEXT NOT NULL CHECK (role IN ('target', 'dependent')),
+    link_order INTEGER NOT NULL,
+    affected_at INTEGER NOT NULL,
+    PRIMARY KEY (correction_sequence, receipt_sequence)
+) WITHOUT ROWID;
+CREATE INDEX correction_receipts_by_receipt ON correction_receipts(receipt_sequence);
 CREATE TRIGGER receipts_no_update BEFORE UPDATE ON receipts
 BEGIN SELECT RAISE(ABORT, 'receipt is immutable'); END;
 CREATE TRIGGER receipts_no_delete BEFORE DELETE ON receipts
@@ -193,11 +266,20 @@ class Database:
             # executescript 在版本检查前单独完成，避免隐式提交已取得的锁。
             connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, VERSION):
+            if version not in (0, 1, VERSION):
                 raise RuntimeError(f"不支持数据库版本 {version}")
             if version == 0:
                 statement = ""
                 for line in SCHEMA.splitlines():
+                    statement += line + "\n"
+                    if sqlite3.complete_statement(statement):
+                        connection.execute(statement)
+                        statement = ""
+                connection.execute(f"PRAGMA user_version = {VERSION}")
+            elif version == 1:
+                # 追加式升级：旧回执行与既有触发器原样保留，冻结快照仍可离线核对。
+                statement = ""
+                for line in MIGRATION_V1.splitlines():
                     statement += line + "\n"
                     if sqlite3.complete_statement(statement):
                         connection.execute(statement)

@@ -91,7 +91,7 @@ def describe(row):
     return {
         key: row[key] for key in (
             "id", "enterprise", "title", "region", "phase", "document_digest",
-            "revision", "opened_at", "changed_at", "closed_at"
+            "revision", "generation", "opened_at", "changed_at", "closed_at"
         )
     }
 

@@ -3,7 +3,7 @@
 from dataclasses import asdict
 import time
 
-from . import audit, cases, delegations, evidence, handoffs, identity, receipts, registry, worklists
+from . import audit, cases, corrections, delegations, evidence, handoffs, identity, receipts, registry, worklists
 from .contracts import MAX_TIMESTAMP, Problem, exact_object, identifier, integer, missing, unauthorized
 
 
@@ -220,3 +220,41 @@ class Service:
                          })
             return result
         return self.authenticated(token, operation, write=True)
+
+    def apply_correction(self, token, case_id, data):
+        return self.authenticated(
+            token, lambda cx, now, actor: corrections.apply(cx, now, actor, case_id, data),
+            write=True,
+        )
+
+    def decide_correction(self, token, correction_id, data):
+        return self.authenticated(
+            token,
+            lambda cx, now, actor: corrections.decide(cx, now, actor, correction_id, data),
+            write=True,
+        )
+
+    def correction_detail(self, token, correction_id, query):
+        exact_object(query)
+        return self.authenticated(
+            token, lambda cx, now, actor: corrections.detail(cx, actor, correction_id),
+        )
+
+    def correction_index(self, token, query):
+        return self.authenticated(
+            token, lambda cx, now, actor: corrections.search(cx, actor, query),
+        )
+
+    def case_corrections(self, token, case_id, query):
+        exact_object(query, optional=("after", "limit", "state", "case"))
+        data = dict(query)
+        data["case"] = identifier(case_id, "案件")
+        return self.authenticated(
+            token, lambda cx, now, actor: corrections.search(cx, actor, data),
+        )
+
+    def correction_timeline(self, token, case_id, query):
+        exact_object(query)
+        return self.authenticated(
+            token, lambda cx, now, actor: corrections.timeline(cx, now, actor, case_id),
+        )

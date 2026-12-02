@@ -109,9 +109,59 @@ def run_scenario(service, passwords):
     require(company_receipts == outcomes, "企业审计员未取得完整回执")
     require(historical_receipts == outcomes, "撤销授权后经办历史未保留")
     require(chain["valid"], "审计链完整性检查失败")
+
+    # 受理更正：企业负责人指出第一张待复核回执；原回执所属服务机构的另一名
+    # 审计员核验口令后决定，与原接收经办人岗位隔离。
+    owner = verified(service, "factory-owner", passwords["factory-owner"])
+    center_audit = verified(service, "center-audit", passwords["center-audit"])
+    correction = service.apply_correction(owner, case["id"], {
+        "id": "design-correction-1", "receipt": outcomes[0]["sequence"],
+        "reason": "审务复核认定该次受理的身份依据不成立（合成演示）",
+    })
+    require(correction["state"] == "pending", "更正申请应处于待决定状态")
+    decision = service.decide_correction(center_audit, "design-correction-1", {
+        "decision": "approve", "note": "复核决定：认定身份依据不成立，准予受理更正",
+    })
+    require(decision["state"] == "approved" and decision["effective"], "更正决定应生效")
+    require([item["sequence"] for item in decision["affected"]] == [r["sequence"] for r in outcomes],
+            "更正应覆盖原回执及其全部相依阶段")
+    case = service.look_up_case(owner, case["id"], {})
+    require(case["phase"] == "draft" and case["generation"] == 2,
+            "案件应回到该次受理之前并切换新代次")
+
+    # 重办使用新的案件代次与现时代理权：旧授权已撤销，企业重新授权、代理员重新接受。
+    agent = verified(service, "agency-agent", passwords["agency-agent"])
+    fresh_grant = service.offer_delegation(owner, case["id"], {
+        "id": "design-mandate-gen2", "agent": "agency-agent",
+        "scopes": ["precheck", "mediation", "court_referral"],
+        "expires_at": service.now() + 900,
+    })
+    service.accept_delegation(agent, fresh_grant["id"], {})
+    redo_clerks = {
+        "file-window": verified(service, "center-clerk", passwords["center-clerk"]),
+        "mediation-window": verified(service, "center-clerk", passwords["center-clerk"]),
+        "court-window": verified(service, "court-clerk", passwords["court-clerk"]),
+    }
+    redo_outcomes = []
+    for index, (desk, _clerk, phase) in enumerate(stages, 1):
+        ticket = service.issue(agent, {
+            "request_id": f"redo-submit-{index}", "case_id": case["id"],
+            "revision": case["revision"], "desk": desk, "delegation": fresh_grant["id"],
+        })
+        receipt = service.redeem(redo_clerks[desk], desk, {
+            "confirmation_id": f"redo-confirm-{index}", "handoff_token": ticket["handoff_token"],
+        })
+        require(receipt["resulting_phase"] == phase, "重办阶段未正确推进")
+        case = service.look_up_case(owner, case["id"], {})
+        require(case["revision"] == receipt["resulting_revision"], "重办回执与案件版本不一致")
+        redo_outcomes.append(receipt)
+    correction_chain = service.inspect()["audit"]
+    require(correction_chain["valid"], "受理更正后审计链校验失败")
     return {
         "case": case, "receipts": outcomes, "delegation_state": "revoked",
         "registry_audit": chain,
+        "correction": decision, "redo_receipts": redo_outcomes,
+        "correction_audit": correction_chain,
     }
 
 
@@ -122,5 +172,12 @@ def run():
         database.initialize()
         service = Service(database, secrets.token_bytes(32))
         roster, passwords = local_fixture()
+        # 更正决定需要原回执所属服务机构的审计员；测试名册另在 support 中提供同名角色。
+        center_audit_password = secrets.token_urlsafe(24)
+        passwords["center-audit"] = center_audit_password
+        roster["people"].append({
+            "id": "center-audit", "organisation": "sample-center",
+            "label": "快维中心审计员", "role": "auditor", "password": center_audit_password,
+        })
         service.roster(roster)
         return run_scenario(service, passwords)

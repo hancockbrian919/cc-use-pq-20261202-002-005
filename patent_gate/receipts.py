@@ -30,13 +30,13 @@ def record(cx, now, actor, source, ticket, case, revision, new_phase, confirmati
         """INSERT INTO receipts (
                handoff, confirmation_id, confirmation_digest, actor, actor_organisation, clerk,
                desk, desk_organisation, enterprise, case_id, accepted_revision, resulting_revision,
-               prior_phase, resulting_phase, action, document_digest, delegation, received_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
+               generation, prior_phase, resulting_phase, action, document_digest, delegation, received_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
         (
             ticket["id"], confirmation, command_digest, ticket["actor"], source["organisation"],
             actor.person, ticket["desk"], actor.organisation, case["enterprise"], case["id"],
-            ticket["case_revision"], revision, case["phase"], new_phase, ticket["action"],
-            ticket["document_digest"], ticket["delegation"], now,
+            ticket["case_revision"], revision, ticket["case_generation"], case["phase"], new_phase,
+            ticket["action"], ticket["document_digest"], ticket["delegation"], now,
         ),
     ).fetchone()
     return display(row)
